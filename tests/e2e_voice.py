@@ -14,6 +14,11 @@ What it does
 Run it while the app is running on http://127.0.0.1:8000:
     .venv\\Scripts\\python tests\\e2e_voice.py                  (add --headless to hide the window)
     .venv\\Scripts\\python tests\\e2e_voice.py --model gemini-4-live
+Or against a deployed copy:
+    .venv\\Scripts\\python tests\\e2e_voice.py --base https://<the Cloud Run URL>
+Or record the run as a demo video with sound and captions. This needs imageio-ffmpeg in the venv and
+"python -m playwright install ffmpeg"; --headless keeps the picture whole on a small screen:
+    .venv\\Scripts\\python tests\\e2e_voice.py --headless --base https://<the Cloud Run URL> --video ustaad_demo.mp4
 
 Do not click or type in the test window while it runs. It talks to the real Gemini Live API for about
 90 seconds of conversation, so it spends a little API credit. Demo data and measurements are reset before
@@ -25,6 +30,7 @@ from __future__ import annotations
 import argparse
 import array
 import asyncio
+import base64
 import json
 import re
 import subprocess
@@ -40,9 +46,19 @@ from websockets.exceptions import ConnectionClosed
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "tests" / "out"
-HOST = "127.0.0.1:8000"
-GATEWAY_WS = f"ws://{HOST}/ws?mode=ptt&lang=en&asset=PRESS-4"
+BASE = "http://127.0.0.1:8000"   # --base points the same run at a deployed copy, for example a Cloud Run URL
 SR = 48000
+
+
+def is_local() -> bool:
+    return BASE.split("://", 1)[1].split(":")[0].split("/")[0] in ("127.0.0.1", "localhost")
+
+
+def gateway_socket():
+    """A direct WebSocket to the gateway. A local address never goes through a proxy."""
+    scheme, rest = BASE.split("://", 1)
+    url = f"{'wss' if scheme == 'https' else 'ws'}://{rest}/ws?mode=ptt&lang=en&asset=PRESS-4"
+    return websockets.connect(url, max_size=None, **({"proxy": None} if is_local() else {}))
 
 UTTS = {
     "mic": "Microphone check.",
@@ -99,6 +115,95 @@ DOM_JS = """() => ({
   log: [...document.querySelectorAll('#log .msg')].map((e) => e.querySelector('b').textContent + ': ' + e.querySelector('span').textContent),
   tools: [...document.querySelectorAll('#tools .tool')].map((e) => e.textContent),
 })"""
+
+# Recording mode (--video). Playwright's video has no sound track, so this page script records what the
+# technician's microphone and the agent's voice sound like, and it draws the captions.
+DEMO_JS = """(() => {
+  window.__cap = (text) => {
+    let c = document.getElementById('demo-cap');
+    if (!c) {
+      if (!document.body) return;
+      c = document.createElement('div'); c.id = 'demo-cap';
+      c.style.cssText = 'position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:100000;width:max-content;max-width:1300px;background:#fbbf24;color:#111;padding:10px 24px;border-radius:12px;font:600 19px system-ui,Segoe UI,sans-serif;text-align:center;pointer-events:none;box-shadow:0 4px 18px rgba(0,0,0,.55)';
+      document.body.appendChild(c);
+    }
+    c.textContent = text; c.style.display = text ? '' : 'none';
+  };
+  const AC = window.AudioContext;
+  if (!AC || !window.MediaRecorder) return;
+  const connect = AudioNode.prototype.connect, source = AC.prototype.createMediaStreamSource;
+  let ctx = null, mix = null, rec = null;
+  const chunks = [];
+  const ensure = () => {
+    if (ctx) return;
+    ctx = new AC({ sampleRate: 48000 });
+    mix = ctx.createMediaStreamDestination();
+    rec = new MediaRecorder(mix.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 96000 });
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstart = () => { window.__demoAudioStart = performance.now(); };
+    rec.start(1000);
+  };
+  const add = (stream) => { ensure(); connect.call(source.call(ctx, stream), mix); };
+  AC.prototype.createMediaStreamSource = function (stream) {          // the technician's microphone
+    const node = source.call(this, stream);
+    try { if (this !== ctx) add(stream); } catch (e) { console.warn('demo tap: ' + e); }
+    return node;
+  };
+  AudioNode.prototype.connect = function (dest, ...rest) {            // the agent's voice on its way to the speaker
+    const r = connect.call(this, dest, ...rest);
+    try {
+      if (dest instanceof AudioDestinationNode && this instanceof AudioWorkletNode && this.context !== ctx) {
+        const out = this.context.createMediaStreamDestination();
+        connect.call(this, out);
+        add(out.stream);
+      }
+    } catch (e) { console.warn('demo tap: ' + e); }
+    return r;
+  };
+  window.__demoAudioStop = () => new Promise((resolve) => {
+    if (!rec || rec.state === 'inactive') return resolve(null);
+    rec.onstop = async () => {
+      const b = new Uint8Array(await new Blob(chunks, { type: 'audio/webm' }).arrayBuffer());
+      let s = '';
+      for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+      resolve({ b64: btoa(s), start: window.__demoAudioStart });
+    };
+    rec.stop();
+  });
+})()"""
+
+
+async def grab_audio(page, t_video: float) -> dict | None:
+    """Stop the in-page sound recording and return it with its start time measured from the start of the video."""
+    t1 = time.perf_counter()
+    js_now = await page.evaluate("performance.now()")
+    t2 = time.perf_counter()
+    got = await page.evaluate("window.__demoAudioStop ? window.__demoAudioStop() : null")
+    if not got or not got.get("b64"):
+        return None
+    began = (t1 + t2) / 2 - js_now / 1000 + got["start"] / 1000
+    return {"bytes": base64.b64decode(got["b64"]), "offset": began - t_video}
+
+
+def finish_video(video: Path, audio: dict | None, target: Path) -> str:
+    """Join the picture Playwright recorded with the sound captured in the page and save it as an MP4."""
+    try:
+        import imageio_ffmpeg
+        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(video)]
+        if audio:
+            sound = OUT / "demo_audio.webm"
+            sound.write_bytes(audio["bytes"])
+            cmd += ["-itsoffset", f"{audio['offset']:.3f}", "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:a", "aac", "-b:a", "128k"]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", "25",
+                "-movflags", "+faststart", str(target)]
+        subprocess.run(cmd, check=True)
+        return f"{target} ({'with sound' if audio else 'no sound: the audio capture returned nothing'})"
+    except Exception as e:                                     # keep the silent recording rather than nothing
+        import shutil
+        fallback = target.with_suffix(".webm")
+        shutil.copyfile(video, fallback)
+        return f"{fallback} (picture only; joining the sound failed: {e})"
 
 
 class Stopped(Exception):
@@ -164,8 +269,9 @@ _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never
 
 
 def http(path: str, method: str = "GET"):
-    req = urllib.request.Request(f"http://{HOST}{path}", method=method, data=b"" if method == "POST" else None)
-    with _opener.open(req, timeout=10) as r:
+    req = urllib.request.Request(f"{BASE}{path}", method=method, data=b"" if method == "POST" else None)
+    opener = _opener if is_local() else urllib.request.build_opener()   # a deployed copy uses the system proxy, if any
+    with opener.open(req, timeout=20) as r:
         body = r.read().decode("utf-8")
     return json.loads(body) if body.strip() else None
 
@@ -270,7 +376,7 @@ class Gateway:
 async def gateway_empty_press() -> dict:
     """Press and release with no audio in between: the case that used to end the session with error 1007."""
     out = {"no_audio": False, "answered_after": False, "error": None}
-    async with websockets.connect(GATEWAY_WS, max_size=None, proxy=None) as ws:
+    async with gateway_socket() as ws:
         g = Gateway(ws)
         out["error"] = await g.ready()
         if out["error"]:
@@ -292,7 +398,7 @@ async def gateway_empty_press() -> dict:
 async def gateway_tap_confirm() -> dict:
     """Typed request, draft, then a tap on Confirm: the write has to follow without another word."""
     out = {"draft": None, "committed": False, "via": None, "number": None, "ms": None, "audio": False, "error": None}
-    async with websockets.connect(GATEWAY_WS, max_size=None, proxy=None) as ws:
+    async with gateway_socket() as ws:
         g = Gateway(ws)
         out["error"] = await g.ready()
         if out["error"]:
@@ -341,9 +447,11 @@ async def run(args: argparse.Namespace) -> int:
 
     reset_demo_data()
     print("\nGateway checks (no browser)", flush=True)
-    g = await gateway_empty_press()
+    g = {"error": None} if args.video else await gateway_empty_press()
     refused = g["error"] if g["error"] and "1007" not in g["error"] else None
-    if refused:
+    if args.video:
+        print("skipped for the recording", flush=True)
+    elif refused:
         print("BLOCKED Gemini refused the session: " + refused, flush=True)
     else:
         check("Gateway: a press with no audio is reported to the app, not forwarded to Gemini",
@@ -365,16 +473,30 @@ async def run(args: argparse.Namespace) -> int:
     stopped = None
     dom: dict = {}
     mid = None
+    audio, kept, kept_console, video_file = None, None, 0, None
     async with async_playwright() as p:
         browser = await p.chromium.launch(channel="msedge", headless=args.headless, args=[
             "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
             f"--use-file-for-fake-audio-capture={wav}", "--autoplay-policy=no-user-gesture-required"])
-        ctx = await browser.new_context(viewport={"width": 1360, "height": 1040}, permissions=["microphone"])
+        view = {"width": 1360, "height": 1280 if args.video else 1040}
+        ctx = await browser.new_context(viewport=view, permissions=["microphone"], **(
+            {"record_video_dir": str(OUT / "video"), "record_video_size": view} if args.video else {}))
+        if args.video:
+            await ctx.add_init_script(DEMO_JS)
         page = await ctx.new_page()
+        t_video = time.perf_counter()
+
+        async def cap(text: str) -> None:
+            if args.video:
+                await page.evaluate("(t) => window.__cap && window.__cap(t)", text)
         page.on("console", lambda m: R.console.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: R.console.append(f"page error: {e}"))
         page.on("websocket", R.hook)
-        await page.goto(f"http://{HOST}/")
+        await page.goto(f"{BASE}/")
+        if args.video:
+            await cap("Ustaad, a voice agent for plant maintenance technicians, live on Google Cloud Run: "
+                      + BASE.split("://", 1)[1])
+            await asyncio.sleep(4.5)
         await page.select_option("#lang", "en")
         if args.model:
             await page.select_option("#model", args.model)
@@ -382,6 +504,10 @@ async def run(args: argparse.Namespace) -> int:
         t_click = time.perf_counter()
         sync = asyncio.create_task(page.evaluate(ONSET_JS))
         await page.evaluate(LOCK_JS)
+        if args.video:
+            await page.evaluate("document.querySelector('#e2e-lock div').style.display = 'none'")
+            await cap("Connecting to Gemini Live. The technician in this demo is a synthesized English voice "
+                      "on a simulated microphone")
 
         async def watch() -> None:
             while not (R.got("error") or R.got("_closed")):
@@ -404,8 +530,11 @@ async def run(args: argparse.Namespace) -> int:
         def end(n: str) -> float:
             return zero + tl[n][0] + tl[n][1]
 
-        async def say(n: str, k: int) -> None:
+        async def say(n: str, k: int, caption: str = "") -> None:
             """Hold Space from just before the utterance until just after it."""
+            if caption and args.video:
+                await sleep_until(start(n) - 2.0)
+                await cap(caption)
             await sleep_until(start(n) - 0.45)
             mk[f"speaking{k}"] = await page.evaluate("S.agentSpeaking")
             await page.keyboard.down("Space")
@@ -415,6 +544,8 @@ async def run(args: argparse.Namespace) -> int:
             mk[f"r{k}"] = time.perf_counter()
 
         async def shot(name: str) -> None:
+            if args.video:
+                return                                         # a full-page screenshot would flicker in the recording
             await page.evaluate("document.getElementById('e2e-lock').style.display = 'none'")
             await page.screenshot(path=str(OUT / name), full_page=True)
             await page.evaluate("document.getElementById('e2e-lock').style.display = ''")
@@ -440,7 +571,8 @@ async def run(args: argparse.Namespace) -> int:
             result["session"] = {k: ready.get(k) for k in ("model", "backend", "mode", "lang", "config")}
             print(f"Session: {result['session']}", flush=True)
 
-            await say("u1", 1)
+            await say("u1", 1, "1. The technician holds the talk key and reports fault E204")
+            await cap("Ustaad answers from the plant manual and names the section it used")
             # Turn 2 interrupts the answer: press once the agent has been speaking for 1.8 s.
             latest, spoke = start("u2") - 0.45, None
             while time.perf_counter() < latest:
@@ -454,28 +586,40 @@ async def run(args: argparse.Namespace) -> int:
             mk["speaking2"] = await page.evaluate("S.agentSpeaking")
             await page.keyboard.down("Space")
             mk["p2"] = time.perf_counter()
+            await cap("2. Barge-in: the technician cuts in, the agent falls silent at once, then checks the stock with a tool")
             await sleep_until(end("u2") + 0.30)
             await page.keyboard.up("Space")
             mk["r2"] = time.perf_counter()
 
-            await say("u3", 3)
+            await say("u3", 3, "3. The agent drafts the work order and reads it back. Nothing is written yet")
             await until(lambda: R.got("draft", mk["r3"]) or stopper.done(), max(0.1, start("u4") - 1.5 - time.perf_counter()))
             mid = await asyncio.to_thread(http, "/api/cmms/state")
-            await say("u4", 4)
+            await say("u4", 4, "4. Spoken confirmation: only now is the work order written, then read back from the record")
             await until(lambda: R.got("committed", mk["p4"]) or stopper.done(), 8)
             await shot("e2e_committed.png")
 
+            if args.video:
+                await sleep_until(end("u4") + TAP_AFTER_U4 - 1.5)
+                await cap("A stray tap on the talk key is ignored")
             await sleep_until(end("u4") + TAP_AFTER_U4)
             await page.keyboard.down("Space")
             mk["tap"] = time.perf_counter()
             await asyncio.sleep(0.07)
             await page.keyboard.up("Space")
 
-            await say("u5", 5)
+            await say("u5", 5, "5. A follow-up question. Time to first audio is measured on screen for every turn")
             await until(lambda: R.got("turn_complete", mk["r5"]) or stopper.done(), 14)
             await asyncio.sleep(1.5)
             dom = await page.evaluate(DOM_JS)
             await shot("e2e_final.png")
+            if args.video:
+                await cap("Measured in this session: time to first audio, barge-in, and every tool call with its result")
+                await asyncio.sleep(5.0)
+                audio = await grab_audio(page, t_video)
+                kept, kept_console = len(R.rx), len(R.console)   # what follows is the closing shot, not the test
+                await page.goto(f"{BASE}/cmms")
+                await cap("The system of record (a local stand-in for the plant CMMS) shows the new work order and the stock")
+                await asyncio.sleep(7.0)
         except Stopped as e:
             stopped = str(e)
 
@@ -496,7 +640,17 @@ async def run(args: argparse.Namespace) -> int:
         if not sync.done():
             sync.cancel()
         await asyncio.gather(sync, stopper, return_exceptions=True)
+        if args.video:
+            film = page.video
+            await ctx.close()                                  # the recording is complete once the context closes
+            video_file = await film.path()
         await browser.close()
+    if kept is not None:
+        del R.rx[kept:]
+        del R.console[kept_console:]
+    if video_file:
+        result["video"] = finish_video(Path(video_file), audio, Path(args.video))
+        print(f"\nVideo saved: {result['video']}", flush=True)
 
     result["events"] = [[round(t - zero, 2), m] for t, m in R.rx if m.get("type") != "pack"]
     result["console_errors"] = R.console
@@ -576,4 +730,9 @@ if __name__ == "__main__":
     ap.add_argument("--model", default=None, help="Live model to select in the app, for example gemini-4-live")
     ap.add_argument("--headless", action="store_true", help="do not show the browser window")
     ap.add_argument("--keep", action="store_true", help="keep the demo data and measurements from this run")
-    sys.exit(asyncio.run(run(ap.parse_args())))
+    ap.add_argument("--base", default=BASE, help="address of the app under test, for example the Cloud Run URL")
+    ap.add_argument("--video", default=None, help="record the run as a demo video with sound and captions (.mp4 path)")
+    cli = ap.parse_args()
+    BASE = cli.base.rstrip("/")
+    print(f"Testing {BASE}", flush=True)
+    sys.exit(asyncio.run(run(cli)))
