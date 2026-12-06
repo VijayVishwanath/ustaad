@@ -255,7 +255,8 @@ def make_client() -> tuple[genai.Client, str]:
                 "Gemini Enterprise Agent Platform")
     key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     if not key:
-        raise RuntimeError("No API key found. Paste it into ustaad\\.env after GEMINI_API_KEY= and connect again.")
+        raise RuntimeError("No API key found. Set GEMINI_API_KEY (in ustaad\\.env on a laptop, or as an environment "
+                           "variable on the server) and connect again.")
     # The Live endpoint is served on v1beta; this SDK version defaults to v1, which has no Live route.
     return genai.Client(api_key=key, http_options=types.HttpOptions(api_version="v1beta")), "Gemini Developer API"
 
@@ -792,5 +793,6 @@ async def ws_endpoint(ws: WebSocket):
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host=os.getenv("USTAAD_HOST", "127.0.0.1"), port=int(os.getenv("USTAAD_PORT", "8000")),
-                log_level="info")
+    # Container hosts such as Cloud Run pass the port in PORT; the Dockerfile sets USTAAD_HOST=0.0.0.0.
+    uvicorn.run(app, host=os.getenv("USTAAD_HOST", "127.0.0.1"),
+                port=int(os.getenv("PORT") or os.getenv("USTAAD_PORT", "8000")), log_level="info")

@@ -3,6 +3,14 @@
     "playwright": {
       "command": "cmd",
       "args": ["/c", "npx", "-y", "@playwright/mcp@0.0.86", "--browser", "msedge", "--isolated"]
+    },
+    "cloud-run": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@google-cloud/cloud-run-mcp@1.13.0"],
+      "env": {
+        "GOOGLE_CLOUD_REGION": "asia-south1",
+        "DEFAULT_SERVICE_NAME": "ustaad"
+      }
     }
   }
 }

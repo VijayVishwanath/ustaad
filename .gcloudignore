@@ -1,0 +1,11 @@
+# What "gcloud run deploy --source ." must never upload, even from a working laptop folder.
+.git
+.gitignore
+.env
+.venv/
+.claude/
+.mcp.json
+logs/
+tests/
+__pycache__/
+*.sqlite3

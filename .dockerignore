@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+.venv
+.claude
+.mcp.json
+logs
+tests
+__pycache__
+*.sqlite3

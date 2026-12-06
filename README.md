@@ -58,3 +58,17 @@ The gateway runs on the developer's laptop against the Gemini Developer API. It 
 - `server.py` - gateway: Live API bridge, tools, confirmation gate, system of record, metrics
 - `web/` - technician app, audio worklets, system-of-record screen, noise generator
 - `data/pack.json` - synthetic knowledge pack and spare parts
+
+## Deploy to Cloud Run
+
+The repository holds a `Dockerfile` and a one-command deploy script. In Google Cloud Shell:
+
+    git clone https://github.com/VijayVishwanath/ustaad.git && cd ustaad && bash deploy.sh
+
+The script asks for the project (if none is selected) and for the Gemini API key, which it stores only as an
+environment variable of the service. It deploys to `asia-south1` with a one-hour request timeout, because a voice
+session is one long WebSocket request, and with at most one instance, because the demo work-order store and the
+measurements live inside that instance and start fresh whenever it restarts.
+
+The deployed URL is public: anyone who has it can talk to the agent on that key's credit. Delete the service when
+it is no longer needed: `gcloud run services delete ustaad --region asia-south1`.
