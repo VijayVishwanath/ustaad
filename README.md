@@ -4,6 +4,8 @@ Prototype for the Build with Gemini hackathon, problem statement "Voice-Powered 
 
 A technician asks about a fault in Tamil-English, Telugu-English or Hindi-English, hears a short answer that names its source, can interrupt at any point, and can raise a work order by voice. Nothing is written until the technician confirms after a read-back.
 
+**Demo video (1 min 44 s, with sound):** [watch it in the browser](https://cdn.jsdelivr.net/gh/VijayVishwanath/ustaad@main/ustaad_demo.mp4), or download [ustaad_demo.mp4](ustaad_demo.mp4) from this repository. It was recorded on the deployed app, with a simulated microphone and a synthesized English voice standing in for the technician.
+
 ## Run it
 
 ```
