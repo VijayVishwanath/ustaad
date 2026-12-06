@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synthetic factory noise</title>
+<style>
+  body { margin:0; background:#111; color:#eee; font:16px/1.5 system-ui,Segoe UI,sans-serif; display:grid; place-items:center; min-height:100vh; }
+  .box { max-width:520px; padding:24px; }
+  h1 { font-size:22px; margin:0 0 6px; } p { color:#aaa; font-size:14px; }
+  button { font:600 18px system-ui; padding:14px 22px; border-radius:12px; border:0; background:#fbbf24; color:#111; cursor:pointer; margin-right:8px; }
+  button.ghost { background:transparent; color:#aaa; border:1px solid #555; font-size:14px; padding:8px 12px; }
+  input[type=range] { width:100%; } select { width:100%; padding:8px; background:#222; color:#eee; border:1px solid #555; border-radius:8px; margin:6px 0 14px; }
+  label { color:#aaa; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Synthetic factory noise</h1>
+  <p>Generated in this page (motor hum, air hiss, a press stroke every 1.3 s). No third-party recording is used. Play it through a loudspeaker, not the headset, and read the level with a sound-level meter at the technician's ear.</p>
+  <label>Play through</label>
+  <select id="out"><option value="">System default</option></select>
+  <button class="ghost" id="devs">List my speakers</button>
+  <p></p>
+  <label>Volume</label>
+  <input type="range" id="vol" min="0" max="1" step="0.01" value="0.8">
+  <p></p>
+  <button id="go">Start noise</button>
+</div>
+<script>
+let ctx = null, master = null, hitTimer = null;
+function noiseBuffer(seconds, brown) {
+  const len = ctx.sampleRate * seconds, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
+  return buf;
+}
+function loop(buf, gain, filterType, freq, q) {
+  const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true;
+  const g = ctx.createGain(); g.gain.value = gain; let node = s;
+  if (filterType) { const f = ctx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q || 0.7; s.connect(f); node = f; }
+  node.connect(g); g.connect(master); s.start();
+}
+function hit() {
+  const t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = noiseBuffer(0.4, false);
+  const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+  const g = ctx.createGain(); g.gain.setValueAtTime(1.6, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + 0.4);
+  const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(1700, t);
+  const og = ctx.createGain(); og.gain.setValueAtTime(0.35, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+  o.connect(og); og.connect(master); o.start(t); o.stop(t + 0.13);
+}
+async function start() {
+  ctx = new AudioContext();
+  const out = document.getElementById('out').value;
+  if (out && ctx.setSinkId) { try { await ctx.setSinkId(out); } catch (e) {} }
+  const comp = ctx.createDynamicsCompressor(); comp.connect(ctx.destination);
+  master = ctx.createGain(); master.gain.value = +document.getElementById('vol').value; master.connect(comp);
+  loop(noiseBuffer(4, true), 0.9);                       // low rumble
+  loop(noiseBuffer(3, false), 0.22, 'bandpass', 3200, 0.6);  // air and compressor hiss
+  loop(noiseBuffer(3, false), 0.3, 'bandpass', 700, 1.2);    // machinery mid band
+  for (const [f, g] of [[50, 0.25], [100, 0.18], [150, 0.1], [300, 0.05]]) {
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+    const og = ctx.createGain(); og.gain.value = g; o.connect(og); og.connect(master); o.start();
+  }
+  hitTimer = setInterval(hit, 1300);
+}
+function stop() { clearInterval(hitTimer); if (ctx) ctx.close(); ctx = null; }
+document.getElementById('go').onclick = async (e) => {
+  if (ctx) { stop(); e.target.textContent = 'Start noise'; } else { await start(); e.target.textContent = 'Stop noise'; }
+};
+document.getElementById('vol').oninput = (e) => { if (master) master.gain.value = +e.target.value; };
+document.getElementById('devs').onclick = async () => {
+  try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  const devs = await navigator.mediaDevices.enumerateDevices(), el = document.getElementById('out');
+  el.innerHTML = '<option value="">System default</option>';
+  devs.filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'default' && d.deviceId !== 'communications')
+    .forEach((d) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || 'speaker'; el.appendChild(o); });
+};
+</script>
+</body>
+</html>

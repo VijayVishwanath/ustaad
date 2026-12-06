@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ustaad · technician voice agent</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#0a0f1e; --card:#131a30; --line:#243052; --ink:#e8ecf8; --dim:#93a0c2; --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --blue:#60a5fa; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:20px; margin:0 6px 0 0; letter-spacing:.3px; }
+  header h1 small { color:var(--dim); font-weight:400; font-size:13px; margin-left:8px; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--dim); font-size:12.5px; }
+  .pill.ok { color:var(--ok); border-color:var(--ok); } .pill.warn { color:var(--warn); border-color:var(--warn); } .pill.bad { color:var(--bad); border-color:var(--bad); }
+  #meta { color:var(--dim); font-size:12.5px; }
+  main { display:grid; grid-template-columns:minmax(320px,430px) 1fr; gap:14px; padding:14px 18px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:14px; }
+  .card h3 { margin:0 0 8px; font-size:12.5px; letter-spacing:.8px; text-transform:uppercase; color:var(--dim); font-weight:600; }
+  .card h3 small { text-transform:none; letter-spacing:0; margin-left:6px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  label { display:block; color:var(--dim); font-size:12px; margin-bottom:2px; }
+  select, input[type=text] { width:100%; background:#0d1428; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 8px; font:inherit; }
+  .checks { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:8px; color:var(--dim); font-size:12.5px; }
+  .btn { background:var(--blue); color:#06101f; border:0; border-radius:9px; padding:8px 14px; font:600 14px system-ui; cursor:pointer; }
+  .btn.ghost { background:transparent; color:var(--dim); border:1px solid var(--line); }
+  #ptt { width:100%; margin-top:12px; padding:26px 10px; border-radius:16px; border:2px dashed var(--line); background:#0d1428; color:var(--dim); font:600 17px system-ui; user-select:none; touch-action:none; }
+  #ptt.live { border:2px solid var(--blue); color:var(--ink); cursor:pointer; }
+  #ptt.down { background:var(--ok); color:#04130d; border-color:var(--ok); }
+  body.speaking #ptt.live { border-color:var(--warn); }
+  .meter { height:8px; background:#0d1428; border-radius:6px; overflow:hidden; margin-top:10px; }
+  #lvl { height:100%; width:0; background:var(--dim); transition:width .08s linear; } #lvl.speech { background:var(--ok); }
+  .tiny { color:var(--dim); font-size:11.5px; margin-top:3px; display:flex; justify-content:space-between; }
+  .big { font:700 58px/1 system-ui; margin:4px 0 2px; font-variant-numeric:tabular-nums; }
+  .mid { font:700 26px/1.1 system-ui; margin:4px 0 2px; font-variant-numeric:tabular-nums; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .sub { color:var(--dim); font-size:12.5px; min-height:18px; }
+  #stats div { display:flex; justify-content:space-between; gap:10px; padding:4px 0; border-top:1px solid var(--line); font-size:12.5px; }
+  #stats span { color:var(--dim); } #stats b { font-weight:600; text-align:right; }
+  #log { height:230px; overflow:auto; }
+  .msg { margin:0 0 8px; } .msg b { display:block; font-size:11.5px; color:var(--dim); font-weight:600; }
+  .msg.you span { color:#cfe0ff; } .msg.bot span { color:var(--ink); } .msg.sys span { color:var(--bad); } .msg.cut span::after { content:"  ✂ interrupted"; color:var(--warn); font-size:12px; }
+  #tools { max-height:120px; overflow:auto; font:12.5px/1.5 ui-monospace,Consolas,monospace; color:var(--dim); }
+  .tool.ok { color:var(--ok); } .tool.bad { color:var(--bad); } .tool.warn { color:var(--warn); }
+  #evidence { max-height:250px; overflow:auto; display:grid; gap:8px; }
+  .src { border:1px solid var(--line); border-radius:10px; padding:8px 10px; opacity:.72; }
+  .src .st { font-weight:600; font-size:13px; } .src .sx { color:var(--dim); font-size:12.5px; }
+  .src.cited { border-color:var(--ok); opacity:1; } .src.cited .st::before { content:"✓ cited · "; color:var(--ok); }
+  .src.fresh { box-shadow:0 0 0 2px rgba(52,211,153,.35); }
+  .draft.pending { border-color:var(--warn); } .draft.done { border-color:var(--ok); }
+  .kv { display:grid; grid-template-columns:110px 1fr; gap:3px 10px; font-size:13.5px; } .kv span { color:var(--dim); }
+  .desc { color:var(--dim); font-size:12.5px; margin:8px 0; } .desc a { color:var(--blue); }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+  .wo { font:800 40px/1.1 ui-monospace,Consolas,monospace; color:var(--ok); margin:2px 0 8px; letter-spacing:1px; }
+  #textform { display:flex; gap:8px; margin-top:8px; }
+  #proof { position:fixed; inset:0; background:rgba(5,8,18,.97); display:none; align-items:center; justify-content:center; z-index:10; padding:20px; cursor:pointer; }
+  #proof.show { display:flex; }
+  #proof .box { max-width:860px; width:100%; }
+  #proof h2 { margin:0 0 4px; font-size:22px; } #proof .note { color:var(--dim); font-size:13px; margin-bottom:14px; }
+  #proof .hero { font:800 96px/1 system-ui; color:var(--ok); font-variant-numeric:tabular-nums; }
+  #proof .rows div { display:flex; justify-content:space-between; gap:14px; padding:9px 0; border-top:1px solid var(--line); font-size:17px; }
+  #proof .rows span { color:var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ustaad <small>voice agent for plant maintenance</small></h1>
+  <span id="asset" class="pill">PRESS-4</span>
+  <span id="status" class="pill">not connected</span>
+  <span id="meta"></span>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h3>Session</h3>
+      <div class="grid2">
+        <div><label>Turn-taking</label><select id="mode"><option value="ptt">Push-to-talk (loud zone)</option><option value="auto">Hands-free</option></select></div>
+        <div><label>Technician's language</label><select id="lang"><option value="auto">Auto-detect</option><option value="ta">Tamil + English</option><option value="te">Telugu + English</option><option value="hi">Hindi + English</option><option value="en">English</option></select></div>
+        <div><label>Microphone</label><select id="mic"><option value="">System default</option></select></div>
+        <div><label>Headset / speaker</label><select id="spk"><option value="">System default</option></select></div>
+        <div><label>Live model</label><select id="model"><option value="gemini-4-live">gemini-4-live</option><option value="gemini-3.8-live">gemini-3.8-live</option></select></div>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="ns" checked> noise suppression</label>
+        <label><input type="checkbox" id="aec" checked> echo cancellation</label>
+        <label><input type="checkbox" id="agc" checked> auto gain</label>
+        <label><input type="checkbox" id="duck" checked> duck on my voice (headset)</label>
+      </div>
+      <div class="row" style="margin-top:10px"><button id="connect" class="btn">Connect</button><span class="sub">Change settings, then reconnect.</span></div>
+      <button id="ptt">Connect first</button>
+      <div class="meter"><div id="lvl"></div></div>
+      <div class="tiny"><span>microphone level (digital, not sound pressure)</span><span id="lvltxt">— dBFS</span></div>
+    </div>
+
+    <div class="card">
+      <h3>First audio <small>end of your speech → first sound in the headset</small></h3>
+      <div id="fa" class="big">—</div>
+      <div id="fa2" class="sub">speak to measure</div>
+      <h3 style="margin-top:14px">Barge-in</h3>
+      <div id="barge" class="mid">—</div>
+      <div id="barge2" class="sub">interrupt Ustaad mid-sentence to measure</div>
+    </div>
+
+    <div class="card">
+      <h3>This session's measurements</h3>
+      <div id="stats"></div>
+      <div class="row" style="margin-top:10px"><button id="proofbtn" class="btn">Show proof panel</button><button id="resetstats" class="btn ghost">Reset measurements</button></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h3>Conversation</h3>
+      <div id="log"></div>
+      <form id="textform"><input type="text" id="text" placeholder="Type instead of speaking (for testing)" autocomplete="off"><button class="btn ghost">Send</button></form>
+    </div>
+    <div class="card" id="draft"><h3>Action</h3><div class="sub">No work order drafted. Nothing is written without a spoken or tapped confirmation.</div></div>
+    <div class="card">
+      <h3>Evidence <small id="grounded" class="pill">not loaded</small></h3>
+      <div id="evidence"></div>
+    </div>
+    <div class="card"><h3>Tool calls <small>each timed at the gateway</small></h3><div id="tools"></div></div>
+  </section>
+</main>
+
+<div id="proof"><div class="box">
+  <h2>Ustaad · measured in this session</h2>
+  <div class="note">Model <span id="proofmodel"></span>. First audio is timed in the browser from the end of the technician's speech to the first sound played, including the audio output delay the browser reports. Tap to close.</div>
+  <div class="hero" id="p-fa">—</div>
+  <div class="note" id="p-fa2"></div>
+  <div class="rows">
+    <div><span>Push-to-talk, direct answers</span><b id="p-ptt"></b></div>
+    <div><span>Hands-free, direct answers</span><b id="p-auto"></b></div>
+    <div><span>Answers after a tool call</span><b id="p-tool"></b></div>
+    <div><span>Gemini only (gateway clock)</span><b id="p-gem"></b></div>
+    <div><span>Barge-in to silence</span><b id="p-barge"></b></div>
+    <div><span>System-of-record writes</span><b id="p-writes"></b></div>
+  </div>
+</div></div>
+<script src="/js/app.js"></script>
+</body>
+</html>

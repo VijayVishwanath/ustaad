@@ -1,0 +1,52 @@
+{
+  "_note": "Synthetic demo data written for this prototype. Not taken from any real manual, plant or CMMS.",
+  "assets": {
+    "PRESS-4": {
+      "name": "Press-4, 250-ton hydraulic press",
+      "location": "Press Shop, Line 2",
+      "sources": [
+        {
+          "id": "M-PR4-2.1",
+          "title": "Press-4 manual, section 2.1 - Lockout before hydraulic work",
+          "spoken": "Press-4 manual, section 2.1",
+          "tags": ["2.1", "lockout", "isolator", "accumulator"],
+          "text": "Before opening any hydraulic line: switch off main isolator Q1, lock and tag it, then release accumulator pressure through valve V-7 until gauge PG-2 reads zero."
+        },
+        {
+          "id": "M-PR4-4.3",
+          "title": "Press-4 manual, section 4.3 - Fault E-204, main hydraulic pressure low",
+          "spoken": "Press-4 manual, section 4.3",
+          "tags": ["4.3", "E-204", "E204", "204", "pressure low", "strainer", "relief valve"],
+          "text": "E-204 trips when pump outlet pressure on gauge PG-1 stays below 160 bar. Check in this order: (1) suction strainer STR-12 clogged - clean or replace; (2) relief valve RV-1 set below 180 bar - reset to 180 bar; (3) oil weeping at the main cylinder gland - the seal kit SK-250-H is worn and must be replaced (section 6.2)."
+        },
+        {
+          "id": "M-PR4-4.5",
+          "title": "Press-4 manual, section 4.5 - Fault E-311, ram position sensor",
+          "spoken": "Press-4 manual, section 4.5",
+          "tags": ["4.5", "E-311", "E311", "311", "position sensor"],
+          "text": "E-311 means the ram position sensor PS-88 signal is lost. Check the connector at junction box JB-3, then the sensor gap, which must be 2 mm. Replace PS-88 if the signal does not return."
+        },
+        {
+          "id": "M-PR4-6.2",
+          "title": "Press-4 manual, section 6.2 - Main cylinder seal kit replacement",
+          "spoken": "Press-4 manual, section 6.2",
+          "tags": ["6.2", "seal kit", "SK-250-H", "torque", "bleed"],
+          "text": "After lockout (section 2.1), drain the cylinder, fit seal kit SK-250-H, and tighten the gland bolts to 85 newton metres in a cross pattern. Bleed air by cycling the ram 5 times at low pressure before returning to production."
+        },
+        {
+          "id": "WO000087",
+          "title": "Work order WO000087 - E-204 on Press-4, closed 14 Aug 2026",
+          "spoken": "work order WO000087",
+          "tags": ["WO000087", "000087", "87", "August"],
+          "text": "E-204 on Press-4. Strainer was clean and RV-1 was at 180 bar. Oil weeping at the gland. Replaced seal kit SK-250-H. Downtime 3.5 hours. Technician note: bleed the air after fitting the kit, otherwise E-204 comes back within a shift."
+        }
+      ]
+    }
+  },
+  "parts": [
+    {"part_number": "SK-250-H", "name": "Main cylinder seal kit", "quantity": 3, "min_quantity": 1, "location": "Store-2"},
+    {"part_number": "STR-12", "name": "Suction strainer element", "quantity": 5, "min_quantity": 2, "location": "Store-2"},
+    {"part_number": "HF-46", "name": "Hydraulic oil ISO VG 46, 20 litre", "quantity": 8, "min_quantity": 3, "location": "Store-1"},
+    {"part_number": "PS-88", "name": "Ram position sensor", "quantity": 0, "min_quantity": 1, "location": "Store-2"}
+  ]
+}

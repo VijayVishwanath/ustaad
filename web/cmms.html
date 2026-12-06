@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System of record · work orders and stock</title>
+<style>
+  body { margin:0; background:#f4f6fb; color:#16203a; font:15px/1.45 system-ui,Segoe UI,Roboto,sans-serif; }
+  header { background:#16203a; color:#fff; padding:14px 20px; display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+  header h1 { margin:0; font-size:19px; } header small { color:#b8c2de; display:block; font-size:12.5px; font-weight:400; }
+  main { padding:16px 20px; display:grid; grid-template-columns:2fr 1fr; gap:16px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; } }
+  section { background:#fff; border:1px solid #dbe1ef; border-radius:12px; padding:14px; }
+  h2 { margin:0 0 10px; font-size:13px; letter-spacing:.7px; text-transform:uppercase; color:#5a678a; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th { text-align:left; color:#5a678a; font-weight:600; border-bottom:2px solid #dbe1ef; padding:6px 8px; }
+  td { border-bottom:1px solid #edf0f7; padding:7px 8px; vertical-align:top; }
+  .num { font:700 14px ui-monospace,Consolas,monospace; white-space:nowrap; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; }
+  .OPEN { background:#fff3d6; color:#8a5a00; } .COMPLETE { background:#dcf5e8; color:#0b6b3a; }
+  .HIGH { background:#fde2e2; color:#a11b1b; } .MEDIUM { background:#e3ecff; color:#1d3f9e; } .LOW { background:#eef0f5; color:#4a5672; }
+  tr.fresh td { animation:flash 4s ease-out; }
+  @keyframes flash { 0% { background:#b9f3d3; } 100% { background:transparent; } }
+  .low { color:#a11b1b; font-weight:700; }
+  .dim { color:#5a678a; font-size:12.5px; }
+  button { background:transparent; color:#b8c2de; border:1px solid #47557c; border-radius:8px; padding:6px 10px; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Plant system of record<small id="label">loading…</small></h1>
+  <div><span class="dim" id="tick" style="color:#b8c2de"></span> <button id="reset">Reset demo data</button></div>
+</header>
+<main>
+  <section>
+    <h2>Work orders</h2>
+    <table><thead><tr><th>Number</th><th>Asset</th><th>Title</th><th>Priority</th><th>Status</th><th>Part issued</th><th>Created by</th><th>Created</th></tr></thead><tbody id="wos"></tbody></table>
+  </section>
+  <section>
+    <h2>Spare parts stock</h2>
+    <table><thead><tr><th>Part</th><th>Name</th><th>In stock</th><th>Store</th></tr></thead><tbody id="parts"></tbody></table>
+  </section>
+</main>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+let seenWo = null, qty = {};
+async function tick() {
+  try {
+    const s = await (await fetch('/api/cmms/state')).json();
+    document.getElementById('label').textContent = s.label + ' · refreshes every second';
+    const first = seenWo === null; if (first) seenWo = new Set(s.work_orders.map((w) => w.number));
+    document.getElementById('wos').innerHTML = s.work_orders.map((w) => {
+      const fresh = !seenWo.has(w.number); if (fresh) setTimeout(() => seenWo.add(w.number), 4000);
+      return `<tr class="${fresh ? 'fresh' : ''}"><td class="num">${esc(w.number)}</td><td>${esc(w.asset_id)}</td>
+        <td><b>${esc(w.title)}</b><div class="dim">${esc(w.description)}${w.notes ? '<br><b>Fix note:</b> ' + esc(w.notes) : ''}</div></td>
+        <td><span class="tag ${esc(w.priority)}">${esc(w.priority)}</span></td><td><span class="tag ${esc(w.status)}">${esc(w.status)}</span></td>
+        <td>${w.part_number ? esc(w.part_number) + ' × ' + esc(w.part_qty) : '—'}</td><td class="dim">${esc(w.created_by)}</td><td class="dim">${esc(w.created_at)}</td></tr>`;
+    }).join('');
+    document.getElementById('parts').innerHTML = s.parts.map((p) => {
+      const changed = !first && qty[p.part_number] !== undefined && qty[p.part_number] !== p.quantity;
+      if (changed) setTimeout(() => { qty[p.part_number] = p.quantity; }, 4000); else if (qty[p.part_number] === undefined) qty[p.part_number] = p.quantity;
+      return `<tr class="${changed ? 'fresh' : ''}"><td class="num">${esc(p.part_number)}</td><td>${esc(p.name)}</td>
+        <td class="${p.quantity <= p.min_quantity ? 'low' : ''}"><b>${esc(p.quantity)}</b></td><td>${esc(p.location)}</td></tr>`;
+    }).join('');
+    document.getElementById('tick').textContent = new Date().toLocaleTimeString();
+  } catch (e) { document.getElementById('tick').textContent = 'offline'; }
+}
+document.getElementById('reset').onclick = async () => {
+  if (!confirm('Reset work orders and stock to the demo starting point?')) return;
+  await fetch('/api/cmms/reset', { method: 'POST' }); seenWo = null; qty = {}; tick();
+};
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>
